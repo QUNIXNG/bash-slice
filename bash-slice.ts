@@ -7,7 +7,7 @@
  *      只压前者等于没省。
  *
  * 口径（写死，不随数据漂移）：
- *   - 按 \n 切行；行内含 \r（进度条反复刷新）只保留最后一次刷新的内容
+ *   - 按 LF / CRLF 切行；行内含 \r（进度条反复刷新）只保留最后一次刷新的内容
  *   - ANSI 颜色 / 光标控制序列剥掉（纯噪音）；不带切片标记的文本才处理（幂等）
  *   - 触发门槛：行数 > 120 或字节 > 8192，且至少省 15%，否则原样返回
  *   - 保留：头 40 行 + 尾 60 行 + 中间区命中报错正则的行（上限 40）
@@ -82,7 +82,7 @@ function fmtBytes(n: number): string {
 /** 去掉 ANSI 码，并把 \r 进度条折成最后状态 */
 function normalize(raw: string): string[] {
 	const out: string[] = [];
-	for (const line of String(raw ?? "").replace(ANSI, "").split("\n")) {
+	for (const line of String(raw ?? "").replace(ANSI, "").split(/\r?\n/)) {
 		const i = line.lastIndexOf("\r");
 		out.push(i >= 0 ? line.slice(i + 1) : line);
 	}
@@ -304,7 +304,8 @@ function selftest(): string {
 	ok("没给路径就直说未落盘", r2.text.includes("原文未落盘") && !r2.text.includes("全量原文："));
 	ok("给了路径就写路径", sliceOutput(big, { fullPath: "C:/tmp/full.log" }).text.includes("全量原文：C:/tmp/full.log"));
 	ok("ANSI 剥干净", !normalize("\x1b[31merror\x1b[0m: x")[0].includes("\x1b"));
-	const bar = normalize("10%\r50%\r100% done\nok");
+	ok("CRLF 与 LF 切片一致", sliceOutput(body.join("\r\n")).text === r2.text);
+	const bar = normalize("10%\r50%\r100% done\r\nok");
 	ok("进度条折成最后状态", bar[0] === "100% done" && bar[1] === "ok");
 	ok("二次切片不动", !sliceOutput(r2.text).sliced);
 	ok("省不够就不切", !sliceOutput(Array.from({ length: 130 }, (_, i) => `x${i}`).join("\n"), { minSaving: 0.95 }).sliced);
@@ -335,5 +336,5 @@ function selftest(): string {
 		ok("非 shell 工具不碰", other === undefined);
 	}
 
-	return fails.length === 0 ? "selftest PASS（13 项纯函数 + 钩子接线全过）" : `selftest FAIL ${fails.length} 项：\n${fails.join("\n")}`;
+	return fails.length === 0 ? "selftest PASS（14 项纯函数 + 钩子接线全过）" : `selftest FAIL ${fails.length} 项：\n${fails.join("\n")}`;
 }
