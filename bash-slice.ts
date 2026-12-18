@@ -26,7 +26,7 @@ import { createRequire } from "node:module";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { isBashToolResult, isPowerShellToolResult } from "@earendil-works/pi-coding-agent";
-import type { BashToolResultEvent, ExtensionAPI, PowerShellToolResultEvent } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ToolResultEvent, ToolResultEventResult } from "@earendil-works/pi-coding-agent";
 
 const STATE_FILE = process.env.BASH_SLICE_STATE || join(homedir(), ".pi", "agent", "lib", "bash-slice", "state.json");
 const ANSI = /\x1b\[[0-9;?]*[a-zA-Z]|\x1b\][^\u0007]*\u0007|\x1b[()][A-Z0-9]/g;
@@ -188,13 +188,9 @@ function piVersion(): string | null {
 	return null;
 }
 
-type ShellResultEvent = BashToolResultEvent | PowerShellToolResultEvent;
-
 /** 钩子本体；单独抽出来是为了 `/slice selftest` 能直接打同一条路径 */
-function sliceResultEvent(event: ShellResultEvent): { content: ShellResultEvent["content"]; structuredContent?: unknown } | undefined {
-	// 钩子已经过滤过一遍；这里再核一次，让 selftest 能直接打单条路径
-	const name = (event as { toolName?: string }).toolName;
-	if (name !== "bash" && name !== "powershell") return undefined;
+function sliceResultEvent(event: ToolResultEvent): ToolResultEventResult | undefined {
+	if (!isBashToolResult(event) && !isPowerShellToolResult(event)) return undefined;
 	if (!readEnabled()) return undefined;
 	if (!event.content || event.content.length === 0) return undefined;
 
@@ -216,9 +212,9 @@ function sliceResultEvent(event: ShellResultEvent): { content: ShellResultEvent[
 
 	// structuredContent 里也有一份全文，不同步压就等于没省
 	let structuredContent = event.structuredContent;
-	if (structuredContent && typeof structuredContent === "object" && typeof (structuredContent as { output?: unknown }).output === "string") {
-		const r = sliceOutput((structuredContent as { output: string }).output, { fullPath });
-		if (r.sliced) structuredContent = { ...(structuredContent as Record<string, unknown>), output: r.text };
+	if (structuredContent && typeof structuredContent === "object" && "output" in structuredContent && typeof structuredContent.output === "string") {
+		const r = sliceOutput(structuredContent.output, { fullPath });
+		if (r.sliced) structuredContent = { ...structuredContent, output: r.text };
 	}
 	return { content, structuredContent };
 }
@@ -246,10 +242,7 @@ export default function (pi: ExtensionAPI) {
 		ctx.ui.notify(`bash-slice 自检没过，终端输出切片可能已静默失效${version ? `（pi ${version}）` : ""}：\n${report}`, "error");
 	});
 
-	pi.on("tool_result", async (event) => {
-		if (!isBashToolResult(event) && !isPowerShellToolResult(event)) return;
-		return sliceResultEvent(event);
-	});
+	pi.on("tool_result", sliceResultEvent);
 
 	pi.registerCommand("slice", {
 		description: "终端输出切片：/slice on|off|status|selftest",
@@ -321,7 +314,7 @@ function selftest(): string {
 		content: [{ type: "text", text: big }],
 		structuredContent: { output: big, truncated: false, exit_code: 0 },
 		details: {},
-	} as unknown as ShellResultEvent;
+	} satisfies ToolResultEvent;
 	const hookOut = sliceResultEvent(hookEvent);
 	if (!enabledBefore) {
 		ok("钩子接线（当前 /slice off，跳过）", true);
@@ -330,9 +323,9 @@ function selftest(): string {
 		const sc = hookOut?.structuredContent as { output?: string; exit_code?: number } | undefined;
 		ok("钩子压了 structuredContent", Boolean(sc?.output?.includes("…[省略 ")));
 		ok("其他字段保留", sc?.exit_code === 0);
-		const passthrough = sliceResultEvent({ ...hookEvent, content: [{ type: "text", text: "a\nb" }] } as unknown as ShellResultEvent);
+		const passthrough = sliceResultEvent({ ...hookEvent, content: [{ type: "text", text: "a\nb" }] });
 		ok("小输出不碰", passthrough === undefined);
-		const other = sliceResultEvent({ ...hookEvent, toolName: "grep" } as unknown as ShellResultEvent);
+		const other = sliceResultEvent({ ...hookEvent, toolName: "grep" });
 		ok("非 shell 工具不碰", other === undefined);
 	}
 
